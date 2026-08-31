@@ -1,0 +1,531 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>箱ディバイダー G-code ジェネレーター</title>
+<style>
+  :root {
+    --accent: #2563eb;
+    --bg: #f4f6f9;
+    --card: #ffffff;
+    --border: #d9dee5;
+    --text: #1f2937;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: "Segoe UI", "Hiragino Sans", "Yu Gothic", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    padding: 24px;
+  }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .sub { color: #6b7280; font-size: 13px; margin-bottom: 20px; }
+  .layout {
+    display: grid;
+    grid-template-columns: 360px 1fr;
+    gap: 20px;
+    align-items: start;
+  }
+  @media (max-width: 800px) {
+    .layout { grid-template-columns: 1fr; }
+  }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 18px 20px;
+  }
+  .field { margin-bottom: 14px; }
+  .field label {
+    display: block;
+    font-size: 13px;
+    font-weight: 600;
+    margin-bottom: 4px;
+  }
+  .field .hint { font-size: 11px; color: #6b7280; margin-top: 2px; }
+  input[type=number], input[type=text], select {
+    width: 100%;
+    padding: 7px 9px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    font-size: 14px;
+    background: #fff;
+  }
+  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .radio-group, .fixed-note {
+    display: flex;
+    gap: 14px;
+    align-items: center;
+    font-size: 13px;
+  }
+  .fixed-note {
+    background: #eef2f7;
+    border-radius: 6px;
+    padding: 6px 10px;
+    color: #4b5563;
+  }
+  fieldset {
+    border: 1px dashed var(--border);
+    border-radius: 8px;
+    padding: 10px 12px;
+    margin: 0 0 14px;
+  }
+  legend { font-size: 12px; color: #6b7280; padding: 0 4px; }
+  button#generateBtn {
+    width: 100%;
+    padding: 11px;
+    background: var(--accent);
+    color: #fff;
+    border: none;
+    border-radius: 8px;
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button#generateBtn:hover { background: #1d4ed8; }
+  #errorBox {
+    color: #b91c1c;
+    font-size: 13px;
+    min-height: 18px;
+    margin-top: 10px;
+    white-space: pre-wrap;
+  }
+  canvas {
+    width: 100%;
+    height: 420px;
+    background: #fff;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+  }
+  .info { font-size: 12px; color: #6b7280; margin-top: 10px; }
+</style>
+</head>
+<body>
+
+<h1>箱ディバイダー ジェネレーター</h1>
+<div class="sub">寸法と分割方法を入力すると、右側にプレビューが表示されます。STL(3Dプリンター用)またはG-code(CNC/レーザー用)でダウンロードできます。</div>
+
+<div class="layout">
+  <div class="card">
+
+    <div class="field">
+      <label>出力形式</label>
+      <div class="radio-group">
+        <label><input type="radio" name="outputFormat" value="stl" checked> STL(3Dプリンター用)</label>
+        <label><input type="radio" name="outputFormat" value="gcode"> G-code(CNC/レーザー用)</label>
+      </div>
+      <div class="hint">STLはBambu Studioなどのスライサーに読み込んでスライスしてください。</div>
+    </div>
+
+    <div class="field">
+      <label>寸法の指定方法</label>
+      <div class="radio-group">
+        <label><input type="radio" name="dimMode" value="outer" checked> 箱の外側で指定</label>
+        <label><input type="radio" name="dimMode" value="inner"> 箱の内側で指定</label>
+      </div>
+    </div>
+
+    <div class="row2">
+      <div class="field">
+        <label for="width">幅 (mm)</label>
+        <input type="number" id="width" value="150" min="1" step="0.5">
+      </div>
+      <div class="field">
+        <label for="depth">奥行き (mm)</label>
+        <input type="number" id="depth" value="100" min="1" step="0.5">
+      </div>
+    </div>
+
+    <div class="row2">
+      <div class="field">
+        <label for="boxHeight">箱の高さ (mm)</label>
+        <input type="number" id="boxHeight" min="0.5" step="0.5" value="30" placeholder="例: 30">
+      </div>
+      <div class="field">
+        <label for="dividerHeight">仕切りの高さ (mm) <span class="hint">(空欄なら箱の高さと同じ)</span></label>
+        <input type="number" id="dividerHeight" min="0" step="0.5" placeholder="例: 25">
+      </div>
+    </div>
+    <div class="hint" id="heightHint" style="margin: -8px 0 14px;"></div>
+
+    <div class="field">
+      <label for="wallThickness">仕切り・箱壁の厚さ</label>
+      <select id="wallThickness">
+        <option value="1.5">1.5mm</option>
+        <option value="3" selected>3mm</option>
+        <option value="5">5mm</option>
+        <option value="6">6mm</option>
+        <option value="custom">その他(mmで入力)</option>
+      </select>
+      <input type="number" id="wallCustom" min="0.5" max="20" step="0.1" value="3"
+             style="display:none; margin-top:6px;" placeholder="厚さ(mm)">
+    </div>
+
+    <div class="field">
+      <label for="divisions">分割数</label>
+      <select id="divisions">
+        <option value="1">分割しない(1つの箱)</option>
+        <option value="2">2分割</option>
+        <option value="3" selected>3分割</option>
+        <option value="4">4分割</option>
+        <option value="5">5分割</option>
+        <option value="6">6分割</option>
+        <option value="7">7分割</option>
+        <option value="8">8分割</option>
+        <option value="9">9分割</option>
+        <option value="10">10分割</option>
+      </select>
+    </div>
+
+    <div class="field">
+      <label for="layoutType">配置パターン</label>
+      <select id="layoutType">
+        <option value="row" selected>横並び(1列)</option>
+        <option value="grid">グリッド(均等な行列/四隅)</option>
+        <option value="big_front">大きい1つ + 残りを列(奇数のみ)</option>
+      </select>
+      <div class="hint">グリッドは分割数の約数に応じて自動で行×列を決めます。</div>
+    </div>
+
+    <div class="field">
+      <label>比率入力欄の指定方法</label>
+      <div class="radio-group">
+        <label><input type="radio" name="ratioMode" value="ratio" checked> 比率で指定</label>
+        <label><input type="radio" name="ratioMode" value="mm"> mmで指定</label>
+      </div>
+      <div class="hint" id="ratioModeHint"></div>
+    </div>
+
+    <fieldset id="rowRatioGroup">
+      <legend>横並びの比率</legend>
+      <div class="field">
+        <input type="text" id="rowRatio" placeholder="例: 1,1,1">
+        <div class="hint" id="rowRatioHint"></div>
+      </div>
+    </fieldset>
+
+    <fieldset id="gridRatioGroup" style="display:none">
+      <legend>グリッドの比率</legend>
+      <div class="field">
+        <label for="gridRowRatio">行(奥行き方向)の比率</label>
+        <input type="text" id="gridRowRatio" placeholder="例: 1,1">
+      </div>
+      <div class="field">
+        <label for="gridColRatio">列(幅方向)の比率</label>
+        <input type="text" id="gridColRatio" placeholder="例: 1,1,1">
+      </div>
+    </fieldset>
+
+    <fieldset id="bigFrontGroup" style="display:none">
+      <legend>大きい1つ + 残りを列</legend>
+      <div class="field">
+        <label for="bigPosition">大きい区画の位置</label>
+        <select id="bigPosition">
+          <option value="back" selected>奥に配置</option>
+          <option value="front">手前に配置</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="bigSplitRatio">大きい区画 : 残り全体 の比率</label>
+        <input type="text" id="bigSplitRatio" value="2,1" placeholder="例: 2,1">
+      </div>
+      <div class="field">
+        <label for="frontRowRatio">残りの区画どうしの比率</label>
+        <input type="text" id="frontRowRatio" placeholder="例: 1,1">
+        <div class="hint" id="frontRowHint"></div>
+      </div>
+    </fieldset>
+
+    <div class="field">
+      <label for="cornerRadius">角の丸め半径 R (mm)</label>
+      <input type="number" id="cornerRadius" value="0" min="0" step="0.5">
+      <div class="hint" id="cornerRadiusHint"></div>
+    </div>
+
+    <fieldset id="stlOptionsGroup">
+      <legend>STL詳細設定</legend>
+      <div class="field">
+        <label><input type="checkbox" id="includeFloor" checked> 床(底面)を含める</label>
+        <div class="hint">オフにすると壁と仕切りだけの「インサート」になります(既存の箱に入れて使う場合など)。</div>
+      </div>
+    </fieldset>
+
+    <fieldset id="gcodeOptionsGroup" style="display:none">
+      <legend>G-code詳細設定</legend>
+      <div class="field">
+        <label for="zCut">彫り込み深さ Z (mm)</label>
+        <input type="number" id="zCut" value="1" min="0.1" step="0.1">
+      </div>
+    </fieldset>
+
+    <button id="generateBtn">STL をダウンロード</button>
+    <div id="errorBox"></div>
+  </div>
+
+  <div>
+    <canvas id="preview" width="640" height="420"></canvas>
+    <div class="info" id="dimsInfo"></div>
+    <div class="info">※ 上から見た配置イメージです(縮尺は自動調整)。実際の見た目とは多少異なる場合があります。</div>
+  </div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+
+function parseRatio(str) {
+  if (!str) return null;
+  const arr = str.split(',').map(s => parseFloat(s.trim())).filter(v => !isNaN(v) && v > 0);
+  return arr.length ? arr : null;
+}
+
+function currentLayoutType() {
+  return $('layoutType').value;
+}
+
+function currentOutputFormat() {
+  return document.querySelector('input[name="outputFormat"]:checked').value;
+}
+
+function currentRatioMode() {
+  return document.querySelector('input[name="ratioMode"]:checked').value;
+}
+
+function currentWallThickness() {
+  const sel = $('wallThickness').value;
+  if (sel === 'custom') {
+    const v = parseFloat($('wallCustom').value);
+    return (!isNaN(v) && v > 0) ? v : 3;
+  }
+  return parseFloat(sel);
+}
+
+function updateWallVisibility() {
+  $('wallCustom').style.display = ($('wallThickness').value === 'custom') ? '' : 'none';
+}
+
+function updateVisibility() {
+  updateWallVisibility();
+  const fmt = currentOutputFormat();
+  const isStl = (fmt === 'stl');
+  $('stlOptionsGroup').style.display = isStl ? '' : 'none';
+  $('gcodeOptionsGroup').style.display = isStl ? 'none' : '';
+  $('generateBtn').textContent = isStl ? 'STL をダウンロード' : 'G-code をダウンロード';
+  $('heightHint').textContent = isStl
+    ? '箱の高さ・仕切りの高さは立体の押し出し高さとして使われます(仕切りの高さが空欄なら箱の高さと同じになります)。'
+    : '高さはレイアウト計算には使わず、G-codeの先頭にコメントとして記録されます。';
+  $('cornerRadiusHint').textContent = isStl
+    ? '0より大きくすると、床と外周の壁の角が丸くなります(内部の仕切りは直線のままです)。'
+    : '0より大きくすると、外枠・各区画すべての角にR(丸み)が付きます(G2/G3円弧)。';
+
+  const n = parseInt($('divisions').value, 10);
+  const noSplit = (n === 1);
+  const isOdd = (n % 2 === 1) && n >= 3;
+  const bigFrontOption = document.querySelector('#layoutType option[value="big_front"]');
+  bigFrontOption.disabled = !isOdd;
+  if (!isOdd && currentLayoutType() === 'big_front') {
+    $('layoutType').value = 'row';
+  }
+  if (noSplit) {
+    $('layoutType').value = 'row';
+  }
+  $('layoutType').disabled = noSplit;
+
+  const t = currentLayoutType();
+  $('rowRatioGroup').style.display = (!noSplit && t === 'row') ? '' : 'none';
+  $('gridRatioGroup').style.display = (!noSplit && t === 'grid') ? '' : 'none';
+  $('bigFrontGroup').style.display = (!noSplit && t === 'big_front') ? '' : 'none';
+
+  const rm = currentRatioMode();
+  const isMm = (rm === 'mm');
+  const w = currentWallThickness();
+
+  $('ratioModeHint').textContent = isMm
+    ? `各欄には実寸(mm)を入力してください。仕切り(${w}mm)を含めた合計が対象の長さとぴったり一致している必要があります。`
+    : '各欄には比率(相対的な大きさ)を入力してください。未入力の場合は均等割りになります。';
+
+  $('rowRatioHint').textContent = isMm
+    ? `mm実寸を${n}個、カンマ区切りで入力(必須・合計がぴったり一致すること)`
+    : `数値を${n}個、カンマ区切りで入力(未入力なら均等)`;
+  $('frontRowHint').textContent = isMm
+    ? `mm実寸を${Math.max(n - 1, 1)}個、カンマ区切りで入力(必須)`
+    : `数値を${Math.max(n - 1, 1)}個、カンマ区切りで入力(未入力なら均等)`;
+
+  $('rowRatio').placeholder = isMm ? '例: 40,64,34' : '例: 1,1,1';
+  $('gridRowRatio').placeholder = isMm ? '例: 45,45' : '例: 1,1';
+  $('gridColRatio').placeholder = isMm ? '例: 45,45,45' : '例: 1,1,1';
+  $('bigSplitRatio').placeholder = isMm ? '例: 60,30' : '例: 2,1';
+  $('frontRowRatio').placeholder = isMm ? '例: 35,35' : '例: 1,1';
+}
+
+function gatherData() {
+  const n = parseInt($('divisions').value, 10);
+  return {
+    dimMode: document.querySelector('input[name="dimMode"]:checked').value,
+    width: parseFloat($('width').value),
+    depth: parseFloat($('depth').value),
+    divisions: n,
+    layoutType: currentLayoutType(),
+    bigPosition: $('bigPosition').value,
+    ratioMode: currentRatioMode(),
+    wallThickness: currentWallThickness(),
+    outputFormat: currentOutputFormat(),
+    includeFloor: $('includeFloor').checked,
+    cornerRadius: parseFloat($('cornerRadius').value) || 0,
+    zCut: parseFloat($('zCut').value) || 1,
+    boxHeight: $('boxHeight').value ? parseFloat($('boxHeight').value) : null,
+    dividerHeight: $('dividerHeight').value ? parseFloat($('dividerHeight').value) : null,
+    ratios: {
+      row: parseRatio($('rowRatio').value),
+      gridRow: parseRatio($('gridRowRatio').value),
+      gridCol: parseRatio($('gridColRatio').value),
+      bigSplit: parseRatio($('bigSplitRatio').value),
+      frontRow: parseRatio($('frontRowRatio').value),
+    }
+  };
+}
+
+let debounceTimer = null;
+function schedulePreview() {
+  updateVisibility();
+  clearTimeout(debounceTimer);
+  debounceTimer = setTimeout(runPreview, 200);
+}
+
+async function runPreview() {
+  const data = gatherData();
+  if (!data.width || !data.depth) return;
+  $('errorBox').textContent = '';
+  try {
+    const res = await fetch('/api/preview', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(data)
+    });
+    const json = await res.json();
+    if (json.error) {
+      $('errorBox').textContent = json.error;
+      return;
+    }
+    drawPreview(json);
+  } catch (e) {
+    $('errorBox').textContent = '通信エラー: ' + e.message;
+  }
+}
+
+function roundedRectPath(ctx, x, y, w, h, r) {
+  const rr = Math.max(0, Math.min(r, Math.min(w, h) / 2));
+  ctx.beginPath();
+  ctx.moveTo(x + rr, y);
+  ctx.lineTo(x + w - rr, y);
+  ctx.arcTo(x + w, y, x + w, y + rr, rr);
+  ctx.lineTo(x + w, y + h - rr);
+  ctx.arcTo(x + w, y + h, x + w - rr, y + h, rr);
+  ctx.lineTo(x + rr, y + h);
+  ctx.arcTo(x, y + h, x, y + h - rr, rr);
+  ctx.lineTo(x, y + rr);
+  ctx.arcTo(x, y, x + rr, y, rr);
+  ctx.closePath();
+}
+
+function drawPreview(layout) {
+  const canvas = $('preview');
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  const pad = 24;
+  const scale = Math.min(
+    (canvas.width - pad * 2) / layout.outer.w,
+    (canvas.height - pad * 2) / layout.outer.d
+  );
+  const ox = (canvas.width - layout.outer.w * scale) / 2;
+  const oy = (canvas.height - layout.outer.d * scale) / 2;
+  const radiusMm = parseFloat($('cornerRadius').value) || 0;
+  const radiusPx = radiusMm * scale;
+
+  ctx.strokeStyle = '#333';
+  ctx.lineWidth = 2;
+  if (radiusPx > 0) {
+    roundedRectPath(ctx, ox, oy, layout.outer.w * scale, layout.outer.d * scale, radiusPx);
+    ctx.stroke();
+  } else {
+    ctx.strokeRect(ox, oy, layout.outer.w * scale, layout.outer.d * scale);
+  }
+
+  layout.rects.forEach((r) => {
+    const x = ox + (r.x + layout.wall) * scale;
+    const y = oy + (r.y + layout.wall) * scale;
+    const w = r.w * scale;
+    const h = r.h * scale;
+    ctx.fillStyle = '#dbeafe';
+    ctx.strokeStyle = '#2563eb';
+    ctx.lineWidth = 1.5;
+    if (radiusPx > 0) {
+      roundedRectPath(ctx, x, y, w, h, radiusPx);
+      ctx.fill();
+      ctx.stroke();
+    } else {
+      ctx.fillRect(x, y, w, h);
+      ctx.strokeRect(x, y, w, h);
+    }
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#1e3a8a';
+    ctx.font = 'bold 13px sans-serif';
+    ctx.fillText(r.label, x + w / 2, y + h / 2 - 8);
+    ctx.fillStyle = '#334155';
+    ctx.font = '10px sans-serif';
+    ctx.fillText(`${r.w.toFixed(1)}×${r.h.toFixed(1)}`, x + w / 2, y + h / 2 + 7);
+  });
+
+  ctx.fillStyle = '#6b7280';
+  ctx.font = '11px sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText('奥', ox + layout.outer.w * scale / 2 - 6, oy - 8 < 10 ? 12 : oy - 8);
+  ctx.fillText('手前', ox + layout.outer.w * scale / 2 - 10, oy + layout.outer.d * scale + 16);
+
+  $('dimsInfo').textContent =
+    `外形: ${layout.outer.w.toFixed(1)} × ${layout.outer.d.toFixed(1)} mm　|　` +
+    `内寸: ${layout.inner.w.toFixed(1)} × ${layout.inner.d.toFixed(1)} mm　|　` +
+    `壁厚: ${layout.wall.toFixed(1)} mm`;
+}
+
+async function downloadFile() {
+  const data = gatherData();
+  $('errorBox').textContent = '';
+  try {
+    const res = await fetch('/api/generate', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(data)
+    });
+    if (!res.ok) {
+      const json = await res.json();
+      $('errorBox').textContent = json.error || 'エラーが発生しました';
+      return;
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = data.outputFormat === 'stl' ? 'box_divider.stl' : 'box_divider.gcode';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  } catch (e) {
+    $('errorBox').textContent = '通信エラー: ' + e.message;
+  }
+}
+
+document.querySelectorAll('input, select').forEach(el => {
+  el.addEventListener('input', schedulePreview);
+  el.addEventListener('change', schedulePreview);
+});
+$('generateBtn').addEventListener('click', downloadFile);
+
+updateVisibility();
+runPreview();
+</script>
+</body>
+</html>
