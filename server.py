@@ -552,8 +552,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.wfile.write(body)
             except FileNotFoundError:
                 self.send_error(404, "index.html が見つかりません")
+        elif path == "/robots.txt":
+            body = b"User-agent: *\nAllow: /\n"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
         else:
             self.send_error(404)
+
+    def do_HEAD(self):
+        path = urlparse(self.path).path
+        self.send_response(200 if path in ("/", "/index.html", "/robots.txt") else 404)
+        self.end_headers()
 
     def do_POST(self):
         path = urlparse(self.path).path
